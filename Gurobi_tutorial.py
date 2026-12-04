@@ -152,8 +152,7 @@ t = {} # time decision variables
 
 # Note; with Gurobi you can define all combinations of indices as a list 
 # of tuples beforehand (see here the answer by Ioannis:
-# https://stackoverflow.com/questions/52451928/efficient-way-to-add-
-# variables-and-constraints-through-gurobi-python-without-enu)
+# https://stackoverflow.com/questions/52451928/efficient-way-to-add-variables-and-constraints-through-gurobi-python-without-enu)
 # so that you can define a whole set of decision variables, e.g.,
 # x, as a one-liner. I like for cycles a bit better here, although it is a 
 # bit less efficient
