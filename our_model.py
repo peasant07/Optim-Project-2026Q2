@@ -36,8 +36,8 @@ avg_speed    = 1
 te_min, te_max = 0, 60
 
 # max target golden time / max desired response time
-t_golden_min = 10
-t_golden_max = 20
+t_golden_min = 30
+t_golden_max = 30
 
 # lower, upper bound for latest time a customer can be visited
 #tl_min, tl_max = 105, 300
@@ -98,10 +98,18 @@ K = {k:{'Q':random.randint(q_min,q_max),
         'C':random.randint(c_min,c_max)}
      for k in list(np.arange(1,N_K+1))}
 
+####################################
+### Defining set of time periods ###
+####################################
+T = []
+for t in range(1,61):
+    T.append(t)
+
 ##################################
 ### Defining full set of nodes ###
 ##################################
 N = {**H, **NA, **A}
+C = {**NA, **A}
 
 ##############################################
 ### Defining distance matrix between nodes ###
@@ -136,6 +144,7 @@ Delta_plus_jk = {(j, k): [i for i in N.keys() if i != j]
 Delta_minus_jk = {(i, k): [j for j in N.keys() if j != i]
                   for i in N.keys() for k in K.keys()}
 
+print(Delta_minus_jk)
 ##################     
 ### Plot nodes ###
 ##################
@@ -189,17 +198,23 @@ t = {} # time decision variables
 
 for k in K.keys():
     for i in N.keys():
-        for j in Delta_minus_jk[(i,k)]:  
-            x[i,j,k] = VRP_model.addVar(lb=0, ub=1, 
+        for j in Delta_minus_jk[(i,k)]:
+                x[i,j,k] = VRP_model.addVar(lb=0, ub=1, 
                                     vtype=GRB.BINARY, 
                                     name='x[%s,%s,%s]'%(i,j,k))
 for k in K.keys():
-    y[k] = VRP_model.addVar(lb=0, ub=1, 
-                                    vtype=GRB.BINARY, 
-                                    name='y[%s]'%(k))
+        for h in range(N_H):
+            y[k,h] = VRP_model.addVar(lb=0, ub=1, 
+                                            vtype=GRB.BINARY, 
+                                            name='y[%s,%s]'%(k,h))
 
 for c in NA.keys():
     t[c] = VRP_model.addVar(lb=NA[c]['T_lb'], ub=NA[c]['T_ub'], 
+                                    vtype=GRB.CONTINUOUS, 
+                                    name='t[%s]'%(c))
+
+for c in A.keys():
+    t[c] = VRP_model.addVar(lb=A[c]['T_lb'], ub=A[c]['T_ub'], 
                                     vtype=GRB.CONTINUOUS, 
                                     name='t[%s]'%(c))
 
@@ -209,40 +224,56 @@ VRP_model.update()
 ### Constraints ###
 ###################
 
-# Every customer must be visited exactly once: this is constraint (2)
-# in slide 8 of the presentation
+# Every customer must be visited exactly once
 C1 = VRP_model.addConstrs(((quicksum(x[i,j,k] for k in K.keys()
                                     for j in Delta_minus_jk[(i,k)]) == 1)
-                                    for i in NA.keys()),name='C1')
+                                    for i in C.keys()),name='C1')
 
-# Conservation of flow per customer node and vehicle: this is constraint (5)
-# in slide 10 of the presentation
-C4 = VRP_model.addConstrs(((quicksum(x[j,c,k]
-                                    for j in Delta_plus_jk[(c,k)]) -
-                            quicksum(x[c,j,k]
-                                    for j in Delta_minus_jk[(c,k)])== 0)
-                                    for c in NA.keys() for k in K.keys()),
-                          name='C4')
+C2 = VRP_model.addConstrs(((quicksum(x[h,j,k] 
+                           for j in Delta_minus_jk[(i,k)]) - y[k,h] == 0)
+                           for k in K.keys()
+                           for h in range(N_H)), name='C2')
+
+C3 = VRP_model.addConstrs(((quicksum(x[i,h,k]
+                           for i in Delta_plus_jk[(j,k)]) - y[k,h] == 0) 
+                           for h in range(N_H)
+                           for k in K.keys()), name='C3')
+
+# Conservation of flow per customer node and vehicle
+C4 = VRP_model.addConstrs(((quicksum(x[i,h,k]
+                           for i in Delta_plus_jk[(h,k)]) - quicksum(x[h,j,k]
+                           for j in Delta_minus_jk[(h,k)]) == 0)
+                           for h in C.keys()
+                           for k in K.keys()), name='C4')
 
 # Time precedence constraints between customer nodes (considering customers
 # as origins and customers but not the depot as destinations as t[0] is
-# not defined: this is constraint (6)
-# in slide 11 of the presentation
-# In addition: I am using fixed M, which is not efficient. You can, for 
-# every (i,j) combination, determine the smallest M you need
+# not defined:
 M = 500
 C5 = VRP_model.addConstrs(((t[j]- t[i] -M*x[i,j,k] >= time_matrix[i][j]-M)
                           for k in K.keys() 
-                          for i in NA.keys() 
-                          for j in Delta_minus_jk[(i,k)] if j!=0),
+                          for i in C.keys() 
+                          for j in Delta_minus_jk[(i,k)] if (j!= 0 and j!=1)),
                           name='C5')
+
+C6 = VRP_model.addConstrs()
+
+# In addition: I am using fixed M, which is not efficient. You can, for 
+# every (i,j) combination, determine the smallest M you need
+
 
 # Maximum load per vehicle: this is constraint (10)
 # in slide 13 of the presentation
-C8 = VRP_model.addConstrs(((NA[i]['D']*quicksum(x[i,j,k]
-                            for i in NA.keys() for j in Delta_minus_jk[(i,k)]) 
+C8 = VRP_model.addConstrs(((quicksum(C[i]['D']*x[i,j,k]
+                            for i in C.keys() for j in Delta_minus_jk[(i,k)]) 
                             <= K[k]['Q'])
                             for k in K.keys()),name='C8')
+
+#Acute patients taken directly to hospital
+C9 = VRP_model.addConstrs(((quicksum(x[i,j,k]
+                            for j in Delta_minus_jk[(i,k)] if j not in H.keys()
+                            for k in K.keys()) == 0)
+                            for i in A.keys()), name = 'C9')
 
 ##########################
 ### Defining objective ###
