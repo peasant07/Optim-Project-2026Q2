@@ -78,6 +78,7 @@ for k in list(np.arange(N_H,N_NA+N_H)):
     t_lb = random.randint(te_min,te_max)
     NA[k] = {'X':np.round(x_min+random.random()*(x_max-x_min),1),
             'Y':np.round(y_min+random.random()*(y_max-y_min),1),
+            'D': 0,
             'T_lb':t_lb,
             'T_ub':t_lb + random.randint(t_golden_min, t_golden_max)}
 
@@ -87,6 +88,7 @@ for k in list(np.arange(N_H+N_NA,N_A+N_H+N_NA)):
     t_lb = random.randint(te_min,te_max)
     A[k] = {'X':np.round(x_min+random.random()*(x_max-x_min),1),
             'Y':np.round(y_min+random.random()*(y_max-y_min),1),
+            'D': 1,
             'T_lb':t_lb,
             'T_ub':t_lb + random.randint(t_golden_min, t_golden_max)}
 
@@ -229,14 +231,19 @@ C1 = VRP_model.addConstrs(((quicksum(x[i,j,k] for k in K.keys()
                                     for j in Delta_minus_jk[(i,k)]) == 1)
                                     for i in C.keys()),name='C1')
 
+#Each vehicle can only be assigned to one hospital
+C8 = VRP_model.addConstrs(((quicksum(y[k, h] for h in range(N_H)) <= 1)
+                           for k in K.keys()), name = 'C8')
+
+#Each vehicle departs from the hospital they are assigned to, only once
 C2 = VRP_model.addConstrs(((quicksum(x[h,j,k] 
-                           for j in Delta_minus_jk[(i,k)]) - y[k,h] == 0)
+                           for j in Delta_minus_jk[(h,k)]) - y[k,h] == 0)
                            for k in K.keys()
                            for h in range(N_H)), name='C2')
 
-C3 = VRP_model.addConstrs(((quicksum(x[i,h,k]
-                           for i in Delta_plus_jk[(j,k)]) - y[k,h] == 0) 
-                           for h in range(N_H)
+#Each vehicle returns to only one hospital, but it doesn't matter which hospital
+C3 = VRP_model.addConstrs(((quicksum(x[i,h,k] for h in range(N_H) for i in Delta_plus_jk[(h,k)]) 
+                           - quicksum(y[k,h] for h in range(N_H)) == 0) 
                            for k in K.keys()), name='C3')
 
 # Conservation of flow per customer node and vehicle
@@ -256,24 +263,28 @@ C5 = VRP_model.addConstrs(((t[j]- t[i] -M*x[i,j,k] >= time_matrix[i][j]-M)
                           for j in Delta_minus_jk[(i,k)] if (j!= 0 and j!=1)),
                           name='C5')
 
-C6 = VRP_model.addConstrs()
-
 # In addition: I am using fixed M, which is not efficient. You can, for 
 # every (i,j) combination, determine the smallest M you need
 
 
 # Maximum load per vehicle: this is constraint (10)
 # in slide 13 of the presentation
-C8 = VRP_model.addConstrs(((quicksum(C[i]['D']*x[i,j,k]
+C6 = VRP_model.addConstrs(((quicksum(C[i]['D']*x[i,j,k]
                             for i in C.keys() for j in Delta_minus_jk[(i,k)]) 
                             <= K[k]['Q'])
-                            for k in K.keys()),name='C8')
+                            for k in K.keys()),name='C6')
 
 #Acute patients taken directly to hospital
-C9 = VRP_model.addConstrs(((quicksum(x[i,j,k]
+C7 = VRP_model.addConstrs(((quicksum(x[i,j,k]
                             for j in Delta_minus_jk[(i,k)] if j not in H.keys()
                             for k in K.keys()) == 0)
-                            for i in A.keys()), name = 'C9')
+                            for i in A.keys()), name = 'C7')
+
+
+#Acute patients brought to hospital within golden time
+C9 = VRP_model.addConstrs(((t[c] + quicksum(quicksum(x[c,h,k] for k in K.keys())*time_matrix[c][h] for h in range(N_H)) 
+                            <= A[c]['T_lb'] + t_golden_min
+                            ) for c in A.keys()), name = 'C9')
 
 ##########################
 ### Defining objective ###
@@ -296,7 +307,8 @@ for k in K.keys():
 
 # Second term: fixed charge cost due to activation of vehicles
 for k in K.keys():
-    obj += K[k]['C']*y[k]
+    for h in range(N_H):
+        obj += K[k]['C']*y[k,h]
 
 # Define if it is a maximization or minimization problem (IMPORTANT!),
 # update model, write .lp file (not mandatory, yet recommended)
